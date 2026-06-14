@@ -541,6 +541,7 @@
     const pending = state.orders.filter((item) => item.status === '待开工').length;
     const done = state.orders.filter((item) => item.status === '已完成').length;
     const scheduled = state.orders.filter((item) => item.status === '已排产').length;
+    const signedShipments = state.shipments.filter((ship) => ship.status === '已签收').length;
     const totalPlan = state.orders.reduce((sum, item) => sum + item.planQty, 0);
     const totalCompleted = state.orders.reduce((sum, item) => sum + item.completedQty, 0);
     const totalGood = state.orders.reduce((sum, item) => sum + item.goodQty, 0);
@@ -589,6 +590,7 @@
         <div class="metric-card"><small>已排产工单</small><strong>${scheduled}</strong><span>已下发产线，待开工生产</span></div>
         <div class="metric-card"><small>已完成工单</small><strong>${done}</strong><span>成品已可转入发运流程</span></div>
         <div class="metric-card"><small>达成率</small><strong>${totalPlan ? ((totalCompleted / totalPlan) * 100).toFixed(1) : '0.0'}%</strong><span>良品 ${totalGood} 件</span></div>
+        <div class="metric-card"><small>已签收发运</small><strong>${signedShipments}</strong><span>客户已确认收货</span></div>
       </div>
     `;
 
