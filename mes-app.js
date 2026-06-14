@@ -228,6 +228,8 @@
   let planConflictMessage = null;
   let planDeleteHandler = null;
   let documentFormData = null;
+  let shipmentFormData = null;
+  let shipmentConflictMessage = null;
 
   function saveState() {
     try {
@@ -364,6 +366,26 @@
       name: '',
       version: 'V1.0',
       status: '待审批'
+    };
+  }
+
+  function findShipmentConflict(orderId) {
+    const activeShipment = state.shipments.find(
+      (ship) => ship.orderId === orderId && (ship.status === '待出库' || ship.status === '运输中')
+    );
+    if (activeShipment) {
+      return '工单已有' + e(activeShipment.status) + '的发运单（' + e(activeShipment.id) + '），请推进现有发运单状态后再创建新的';
+    }
+    return null;
+  }
+
+  function getShipmentFormValues() {
+    if (shipmentFormData) return shipmentFormData;
+    const completedOrder = state.orders.find((order) => order.status === '已完成');
+    return {
+      orderId: completedOrder ? completedOrder.id : (state.orders[0]?.id || ''),
+      customer: '华东自动化客户',
+      carrier: '顺丰工业物流'
     };
   }
 
@@ -1197,33 +1219,73 @@
   }
 
   function renderShipping() {
-    const rows = state.shipments.slice(0, 10).map((item) => {
-      const order = getOrderById(item.orderId);
-      return `
-        <tr>
-          <td>${e(item.id)}</td>
-          <td>${e(order ? order.orderNo : item.orderId)}</td>
-          <td>${e(item.customer)}</td>
-          <td>${e(item.carrier)}</td>
-          <td>${badge(item.status)}</td>
-        </tr>
-      `;
-    }).join('');
+    const formValues = getShipmentFormValues();
+    const conflictAlert = shipmentConflictMessage
+      ? '<div style="padding:14px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;margin-bottom:16px;font-size:13px;color:#991b1b;font-weight:600">' + shipmentConflictMessage + '</div>'
+      : '';
+
+    const rows = state.shipments.length
+      ? state.shipments.map((item) => {
+          const order = getOrderById(item.orderId);
+          const orderStatus = order ? order.status : '未知';
+          const actions = [];
+          if (item.status === '待出库') {
+            actions.push('<button class="small-btn" data-ship-action="dispatch" data-ship-id="' + e(item.id) + '">出库</button>');
+          }
+          if (item.status === '运输中') {
+            actions.push('<button class="small-btn" data-ship-action="receive" data-ship-id="' + e(item.id) + '">签收</button>');
+          }
+          return '<tr>' +
+            '<td>' + e(item.id) + '</td>' +
+            '<td>' + e(order ? order.orderNo : item.orderId) + '<br><small>' + e(order ? order.productName : '') + '</small></td>' +
+            '<td>' + badge(orderStatus) + '</td>' +
+            '<td>' + e(item.customer) + '</td>' +
+            '<td>' + e(item.carrier) + '</td>' +
+            '<td>' + badge(item.status) + '</td>' +
+            '<td><div class="table-actions">' + actions.join('') + '</div></td>' +
+          '</tr>';
+        }).join('')
+      : '<tr><td colspan="7"><div class="empty">暂无发运单</div></td></tr>';
+
+    const completedOrders = state.orders.filter((order) => order.status === '已完成');
+    const shippedOrderIds = new Set(
+      state.shipments.filter((ship) => ship.status !== '已签收').map((ship) => ship.orderId)
+    );
+    const readyToShip = completedOrders.filter((order) => !shippedOrderIds.has(order.id));
+
+    const readyInfo = readyToShip.length
+      ? '<div style="margin-top:12px;padding:10px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;font-size:13px;color:#166534">可发运工单：' + readyToShip.map((order) => e(order.orderNo)).join('、') + '</div>'
+      : '<div style="margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;font-size:13px;color:#94a3b8">当前没有可发运的工单（需工单已完成且无活跃发运单）</div>';
+
+    const activeCount = state.shipments.filter((ship) => ship.status !== '已签收').length;
+    const signedCount = state.shipments.filter((ship) => ship.status === '已签收').length;
 
     return twoColumn(
-      sectionCard('发运单', '查看发运状态、承运商与客户签收进度', `<div class="table-wrap"><table><thead><tr><th>发运单号</th><th>工单</th><th>客户</th><th>承运商</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div>`),
+      sectionCard(
+        '发运单',
+        '查看发运状态、承运商与客户签收进度',
+        '<div style="margin-bottom:12px;display:flex;gap:16px;font-size:13px;color:#64748b">' +
+          '<span>活跃发运：' + activeCount + '</span>' +
+          '<span>已签收：' + signedCount + '</span>' +
+        '</div>' +
+        '<div class="table-wrap"><table><thead><tr><th>发运单号</th><th>工单</th><th>工单状态</th><th>客户</th><th>承运商</th><th>发运状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' + readyInfo
+      ),
       sectionCard(
         '新增发运',
-        '创建发运任务并设置客户与物流信息',
-        `
-          <form id="shippingForm" class="form-grid">
-            <div class="field"><label>工单</label><select name="orderId">${optionsFromOrders(state.orders[0]?.id)}</select></div>
-            <div class="field"><label>客户</label><input name="customer" type="text" value="华东自动化客户"></div>
-            <div class="field"><label>承运商</label><input name="carrier" type="text" value="顺丰工业物流"></div>
-            <div class="field"><label>状态</label><select name="status"><option value="待出库">待出库</option><option value="运输中">运输中</option><option value="已签收">已签收</option></select></div>
-            <div class="full button-row"><button class="primary-btn" type="submit">保存发运</button></div>
-          </form>
-        `
+        '仅已完成工单可创建发运单，自动校验重复',
+        conflictAlert +
+        '<form id="shippingForm" class="form-grid">' +
+          '<div class="field"><label>工单</label><select name="orderId">' + optionsFromOrders(formValues.orderId) + '</select></div>' +
+          '<div class="field"><label>客户</label><input name="customer" type="text" value="' + e(formValues.customer) + '"></div>' +
+          '<div class="field"><label>承运商</label><input name="carrier" type="text" value="' + e(formValues.carrier) + '"></div>' +
+          '<div class="field"><label>初始状态</label><select name="status">' +
+            '<option value="待出库">待出库</option>' +
+          '</select></div>' +
+          '<div class="full button-row"><button class="primary-btn" type="submit">保存发运</button></div>' +
+        '</form>' +
+        '<div style="margin-top:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;font-size:12px;color:#1e40af">' +
+          '提示：只有已完成工单才能创建发运单，同一工单不能同时存在多个活跃发运单' +
+        '</div>'
       )
     );
   }
@@ -1893,16 +1955,75 @@
     form?.addEventListener('submit', (event) => {
       event.preventDefault();
       const formData = new FormData(form);
-      const order = getOrderById(String(formData.get('orderId') || ''));
+      const orderId = String(formData.get('orderId') || '');
+      const customer = String(formData.get('customer') || '').trim();
+      const carrier = String(formData.get('carrier') || '').trim();
+      const order = getOrderById(orderId);
+
+      if (!order) {
+        showToast('请选择有效工单');
+        return;
+      }
+      if (!customer) {
+        showToast('请填写客户名称');
+        return;
+      }
+      if (!carrier) {
+        showToast('请填写承运商');
+        return;
+      }
+      if (order.status !== '已完成') {
+        shipmentFormData = { orderId, customer, carrier };
+        shipmentConflictMessage = '工单 ' + e(order.orderNo) + ' 当前状态为"' + e(order.status) + '"，只有已完成的工单才能创建发运单';
+        renderCurrentPage();
+        return;
+      }
+
+      const conflict = findShipmentConflict(orderId);
+      if (conflict) {
+        shipmentFormData = { orderId, customer, carrier };
+        shipmentConflictMessage = conflict;
+        renderCurrentPage();
+        return;
+      }
+
       state.shipments.unshift({
         id: generateId('SHIP'),
-        orderId: formData.get('orderId'),
-        customer: formData.get('customer') || '未填写客户',
-        carrier: formData.get('carrier') || '未填写承运商',
-        status: formData.get('status') || '待出库'
+        orderId,
+        customer,
+        carrier,
+        status: '待出库'
       });
-      addTimeline((order ? order.orderNo : '工单') + ' 新增发运单');
+
+      shipmentFormData = null;
+      shipmentConflictMessage = null;
+      addTimeline(order.orderNo + ' 新增发运单，客户 ' + customer);
       commit('发运单已保存');
+    });
+
+    document.getElementById('pageContent')?.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-ship-action]');
+      if (!button) return;
+      const action = button.dataset.shipAction;
+      const shipId = button.dataset.shipId;
+      const shipment = state.shipments.find((item) => item.id === shipId);
+      if (!shipment) {
+        showToast('发运单不存在');
+        return;
+      }
+      const order = getOrderById(shipment.orderId);
+
+      if (action === 'dispatch' && shipment.status === '待出库') {
+        shipment.status = '运输中';
+        addTimeline((order ? order.orderNo : '工单') + ' 发运单 ' + shipment.id + ' 已出库，运输中');
+        commit('发运单已出库');
+      }
+
+      if (action === 'receive' && shipment.status === '运输中') {
+        shipment.status = '已签收';
+        addTimeline((order ? order.orderNo : '工单') + ' 发运单 ' + shipment.id + ' 已签收，客户 ' + shipment.customer + ' 确认收货');
+        commit('发运单已签收');
+      }
     });
   }
 
