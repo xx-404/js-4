@@ -362,6 +362,33 @@
     );
   }
 
+  function suggestNextVersion(orderId, name) {
+    const versions = state.documents
+      .filter((doc) => doc.orderId === orderId && doc.name === name)
+      .map((doc) => doc.version);
+    let maxMajor = 0;
+    let maxMinor = 0;
+    let parsed = false;
+    versions.forEach((value) => {
+      const match = /^V(\d+)\.(\d+)$/i.exec(value);
+      if (!match) return;
+      parsed = true;
+      const major = Number(match[1]);
+      const minor = Number(match[2]);
+      if (major > maxMajor || (major === maxMajor && minor > maxMinor)) {
+        maxMajor = major;
+        maxMinor = minor;
+      }
+    });
+    if (!parsed) return '';
+    let candidate = 'V' + maxMajor + '.' + (maxMinor + 1);
+    while (versions.includes(candidate)) {
+      maxMinor += 1;
+      candidate = 'V' + maxMajor + '.' + (maxMinor + 1);
+    }
+    return candidate;
+  }
+
   function getDocumentFormValues() {
     if (documentFormData) return documentFormData;
     return {
@@ -1179,7 +1206,10 @@
                 '<strong style="font-size:15px">' + e(group.name) + '</strong>' +
                 '<span style="margin-left:10px;font-size:12px;color:#64748b;background:#f1f5f9;padding:3px 8px;border-radius:999px">' + e(group.orderNo) + '</span>' +
               '</div>' +
-              '<div style="font-size:12px;color:#94a3b8">共 ' + group.versions.length + ' 个版本</div>' +
+              '<div style="display:flex;align-items:center;gap:10px">' +
+                '<span style="font-size:12px;color:#94a3b8">共 ' + group.versions.length + ' 个版本</span>' +
+                '<button class="small-btn" data-doc-action="new-version" data-doc-id="' + e(group.versions[0].id) + '">新增版本</button>' +
+              '</div>' +
             '</div>' +
             activeSection +
             pendingTable +
@@ -1931,6 +1961,18 @@
       const doc = state.documents.find((item) => item.id === docId);
       if (!doc) {
         showToast('文件不存在');
+        return;
+      }
+
+      if (action === 'new-version') {
+        documentFormData = {
+          orderId: doc.orderId,
+          name: doc.name,
+          version: suggestNextVersion(doc.orderId, doc.name),
+          status: '待审批'
+        };
+        renderCurrentPage();
+        showToast('已带出 ' + doc.name + ' 的工单与文件名，填写新版本号后保存即可');
         return;
       }
 
