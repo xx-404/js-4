@@ -309,11 +309,14 @@
   }
 
   function findPlanConflict(orderId, line, planDate, shift) {
-    const duplicate = state.plans.find(
-      (plan) => plan.orderId === orderId && plan.line === line && plan.planDate === planDate && plan.shift === shift
+    const sameOrderSameSlot = state.plans.find(
+      (plan) => plan.orderId === orderId && plan.planDate === planDate && plan.shift === shift
     );
-    if (duplicate) {
-      return '同一工单已在 ' + e(line) + ' ' + e(planDate) + ' ' + e(shift) + ' 排产（计划号 ' + e(duplicate.id) + '），请勿重复排产';
+    if (sameOrderSameSlot) {
+      if (sameOrderSameSlot.line === line) {
+        return '同一工单已在 ' + e(line) + ' ' + e(planDate) + ' ' + e(shift) + ' 排产（计划号 ' + e(sameOrderSameSlot.id) + '），请勿重复排产';
+      }
+      return '该工单已在 ' + e(sameOrderSameSlot.line) + ' ' + e(planDate) + ' ' + e(shift) + ' 排产（计划号 ' + e(sameOrderSameSlot.id) + '），同一工单同一班次不能同时安排到多条产线';
     }
     const lineConflict = state.plans.find(
       (plan) => plan.orderId !== orderId && plan.line === line && plan.planDate === planDate && plan.shift === shift
@@ -510,6 +513,7 @@
     const running = state.orders.filter((item) => item.status === '生产中').length;
     const pending = state.orders.filter((item) => item.status === '待开工').length;
     const done = state.orders.filter((item) => item.status === '已完成').length;
+    const scheduled = state.orders.filter((item) => item.status === '已排产').length;
     const totalPlan = state.orders.reduce((sum, item) => sum + item.planQty, 0);
     const totalCompleted = state.orders.reduce((sum, item) => sum + item.completedQty, 0);
     const totalGood = state.orders.reduce((sum, item) => sum + item.goodQty, 0);
@@ -555,6 +559,7 @@
       <div class="stats-grid">
         <div class="metric-card"><small>生产中工单</small><strong>${running}</strong><span>白班 08:00 - 20:00</span></div>
         <div class="metric-card"><small>待开工工单</small><strong>${pending}</strong><span>待排产与待来料同步关注</span></div>
+        <div class="metric-card"><small>已排产工单</small><strong>${scheduled}</strong><span>已下发产线，待开工生产</span></div>
         <div class="metric-card"><small>已完成工单</small><strong>${done}</strong><span>成品已可转入发运流程</span></div>
         <div class="metric-card"><small>达成率</small><strong>${totalPlan ? ((totalCompleted / totalPlan) * 100).toFixed(1) : '0.0'}%</strong><span>良品 ${totalGood} 件</span></div>
       </div>
@@ -1729,6 +1734,12 @@
       }
       if (!planDate) {
         showToast('请选择排产日期');
+        return;
+      }
+      if (order.status === '已完成') {
+        planFormData = { orderId, line, planDate, shift };
+        planConflictMessage = order.orderNo + ' 已完工，无需再次排产，请选择未完成的工单';
+        renderCurrentPage();
         return;
       }
 
