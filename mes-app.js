@@ -227,6 +227,7 @@
   let planFormData = null;
   let planConflictMessage = null;
   let planDeleteHandler = null;
+  let documentFormData = null;
 
   function saveState() {
     try {
@@ -329,6 +330,40 @@
       line: 'SMT-01',
       planDate: '2026-06-14',
       shift: '白班'
+    };
+  }
+
+  function getDocumentGroups() {
+    const groups = {};
+    state.documents.forEach((doc) => {
+      const key = doc.orderId + '::' + doc.name;
+      if (!groups[key]) {
+        const order = getOrderById(doc.orderId);
+        groups[key] = {
+          orderId: doc.orderId,
+          name: doc.name,
+          orderNo: order ? order.orderNo : doc.orderId,
+          versions: []
+        };
+      }
+      groups[key].versions.push(doc);
+    });
+    return Object.values(groups);
+  }
+
+  function findDocumentVersionExists(orderId, name, version) {
+    return state.documents.find(
+      (doc) => doc.orderId === orderId && doc.name === name && doc.version === version
+    );
+  }
+
+  function getDocumentFormValues() {
+    if (documentFormData) return documentFormData;
+    return {
+      orderId: state.orders[0]?.id || '',
+      name: '',
+      version: 'V1.0',
+      status: '待审批'
     };
   }
 
@@ -1047,33 +1082,116 @@
   }
 
   function renderDocument() {
-    const rows = state.documents.slice(0, 10).map((item) => {
-      const order = getOrderById(item.orderId);
-      return `
-        <tr>
-          <td>${e(item.id)}</td>
-          <td>${e(item.name)}</td>
-          <td>${e(order ? order.orderNo : item.orderId)}</td>
-          <td>${e(item.version)}</td>
-          <td>${badge(item.status)}</td>
-        </tr>
-      `;
-    }).join('');
+    const groups = getDocumentGroups();
+    const formValues = getDocumentFormValues();
+
+    const groupHtml = groups.length
+      ? groups.map((group) => {
+          const active = group.versions.find((doc) => doc.status === '生效中');
+          const pending = group.versions.filter((doc) => doc.status === '待审批');
+          const archived = group.versions.filter((doc) => doc.status === '已归档');
+
+          const activeSection = active
+            ? '<div style="padding:12px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;margin-bottom:10px">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' +
+                  '<div>' +
+                    '<strong style="color:#15803d;font-size:14px">当前生效版本</strong>' +
+                    '<span style="margin-left:10px;font-size:13px;color:#166534">' + e(active.version) + '</span>' +
+                    '<span style="margin-left:8px;font-size:12px;color:#64748b">' + e(active.id) + '</span>' +
+                  '</div>' +
+                  '<div style="display:flex;gap:6px">' +
+                    badge(active.status) +
+                    '<button class="small-btn" data-doc-action="archive" data-doc-id="' + e(active.id) + '">归档</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>'
+            : '<div style="padding:10px 16px;background:#fefce8;border:1px solid #fde68a;border-radius:12px;margin-bottom:10px;font-size:13px;color:#92400e">暂无生效版本，请从待审批版本中激活</div>';
+
+          const pendingRows = pending.length
+            ? pending.map((doc) =>
+                '<tr>' +
+                  '<td>' + e(doc.id) + '</td>' +
+                  '<td><strong>' + e(doc.version) + '</strong></td>' +
+                  '<td>' + badge(doc.status) + '</td>' +
+                  '<td><div class="table-actions">' +
+                    '<button class="small-btn" data-doc-action="activate" data-doc-id="' + e(doc.id) + '">生效</button>' +
+                    '<button class="small-btn" data-doc-action="archive" data-doc-id="' + e(doc.id) + '">归档</button>' +
+                  '</div></td>' +
+                '</tr>'
+              ).join('')
+            : '';
+
+          const archivedRows = archived.length
+            ? archived.map((doc) =>
+                '<tr style="opacity:0.65">' +
+                  '<td>' + e(doc.id) + '</td>' +
+                  '<td>' + e(doc.version) + '</td>' +
+                  '<td>' + badge(doc.status) + '</td>' +
+                  '<td></td>' +
+                '</tr>'
+              ).join('')
+            : '';
+
+          const pendingTable = pendingRows
+            ? '<div style="margin-bottom:8px"><div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:6px">待审批版本 (' + pending.length + ')</div>' +
+              '<div class="table-wrap"><table><thead><tr><th>编号</th><th>版本</th><th>状态</th><th>操作</th></tr></thead><tbody>' + pendingRows + '</tbody></table></div></div>'
+            : '';
+
+          const archivedTable = archivedRows
+            ? '<div><div style="font-size:12px;font-weight:700;color:#64748b;margin-bottom:6px">已归档版本 (' + archived.length + ')</div>' +
+              '<div class="table-wrap"><table><thead><tr><th>编号</th><th>版本</th><th>状态</th><th>操作</th></tr></thead><tbody>' + archivedRows + '</tbody></table></div></div>'
+            : '';
+
+          const noOther = !pendingRows && !archivedRows
+            ? '<div style="padding:8px 0;font-size:13px;color:#94a3b8">暂无其他版本记录</div>'
+            : '';
+
+          return '<div style="border:1px solid #e2e8f0;border-radius:16px;padding:16px;background:#fbfdff">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">' +
+              '<div>' +
+                '<strong style="font-size:15px">' + e(group.name) + '</strong>' +
+                '<span style="margin-left:10px;font-size:12px;color:#64748b;background:#f1f5f9;padding:3px 8px;border-radius:999px">' + e(group.orderNo) + '</span>' +
+              '</div>' +
+              '<div style="font-size:12px;color:#94a3b8">共 ' + group.versions.length + ' 个版本</div>' +
+            '</div>' +
+            activeSection +
+            pendingTable +
+            archivedTable +
+            noOther +
+          '</div>';
+        }).join('')
+      : '<div class="empty">暂无工艺文件记录</div>';
+
+    const activeCount = state.documents.filter((doc) => doc.status === '生效中').length;
+    const pendingCount = state.documents.filter((doc) => doc.status === '待审批').length;
 
     return twoColumn(
-      sectionCard('工艺文件', '作业指导书、版本和生效状态统一管理', `<div class="table-wrap"><table><thead><tr><th>文件编号</th><th>名称</th><th>工单</th><th>版本</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div>`),
       sectionCard(
-        '新增文件',
-        '快速录入工艺文件与版本控制信息',
-        `
-          <form id="documentForm" class="form-grid">
-            <div class="field"><label>关联工单</label><select name="orderId">${optionsFromOrders(state.orders[0]?.id)}</select></div>
-            <div class="field"><label>文件名称</label><input name="name" type="text" placeholder="如 装配作业指导书"></div>
-            <div class="field"><label>版本</label><input name="version" type="text" value="V1.0"></div>
-            <div class="field"><label>状态</label><select name="status"><option value="生效中">生效中</option><option value="待审批">待审批</option><option value="已归档">已归档</option></select></div>
-            <div class="full button-row"><button class="primary-btn" type="submit">保存文件</button></div>
-          </form>
-        `
+        '工艺文件版本管理',
+        '同一工单同名文件自动关联版本历史，同时仅一个生效版本',
+        '<div style="margin-bottom:12px;display:flex;gap:16px;font-size:13px;color:#64748b">' +
+          '<span>文件组：' + groups.length + '</span>' +
+          '<span>生效中：' + activeCount + '</span>' +
+          '<span>待审批：' + pendingCount + '</span>' +
+        '</div>' +
+        '<div style="display:grid;gap:14px">' + groupHtml + '</div>'
+      ),
+      sectionCard(
+        '新增文件版本',
+        '同一工单下同名文件自动关联为版本历史',
+        '<form id="documentForm" class="form-grid">' +
+          '<div class="field"><label>关联工单</label><select name="orderId">' + optionsFromOrders(formValues.orderId) + '</select></div>' +
+          '<div class="field"><label>文件名称</label><input name="name" type="text" value="' + e(formValues.name) + '" placeholder="如 装配作业指导书"></div>' +
+          '<div class="field"><label>版本</label><input name="version" type="text" value="' + e(formValues.version) + '"></div>' +
+          '<div class="field"><label>状态</label><select name="status">' +
+            '<option value="待审批"' + (formValues.status === '待审批' ? ' selected' : '') + '>待审批</option>' +
+            '<option value="生效中"' + (formValues.status === '生效中' ? ' selected' : '') + '>生效中</option>' +
+          '</select></div>' +
+          '<div class="full button-row"><button class="primary-btn" type="submit">保存文件</button></div>' +
+        '</form>' +
+        '<div style="margin-top:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;font-size:12px;color:#1e40af">' +
+          '提示：新增"生效中"版本时，同组旧生效版本会自动归档' +
+        '</div>'
       )
     );
   }
@@ -1687,16 +1805,86 @@
     form?.addEventListener('submit', (event) => {
       event.preventDefault();
       const formData = new FormData(form);
-      const name = String(formData.get('name') || '未命名文件');
-      state.documents.unshift({
+      const orderId = String(formData.get('orderId') || '');
+      const name = String(formData.get('name') || '').trim();
+      const version = String(formData.get('version') || '').trim();
+      const status = String(formData.get('status') || '待审批');
+
+      if (!name) {
+        showToast('请填写文件名称');
+        return;
+      }
+      if (!version) {
+        showToast('请填写版本号');
+        return;
+      }
+
+      const existingVersion = findDocumentVersionExists(orderId, name, version);
+      if (existingVersion) {
+        documentFormData = { orderId, name, version, status };
+        showToast('文件 "' + name + '" 已存在版本 ' + version + '（' + existingVersion.id + '），请使用不同版本号');
+        return;
+      }
+
+      const newDoc = {
         id: generateId('DOC'),
-        orderId: formData.get('orderId'),
+        orderId,
         name,
-        version: formData.get('version') || 'V1.0',
-        status: formData.get('status') || '待审批'
-      });
-      addTimeline('新增工艺文件 ' + name);
+        version,
+        status
+      };
+
+      if (status === '生效中') {
+        state.documents.forEach((doc) => {
+          if (doc.orderId === orderId && doc.name === name && doc.status === '生效中') {
+            doc.status = '已归档';
+          }
+        });
+      }
+
+      state.documents.unshift(newDoc);
+
+      const order = getOrderById(orderId);
+      addTimeline('新增工艺文件 ' + name + ' ' + version + (status === '生效中' ? '（已生效）' : '（待审批）'));
+      documentFormData = null;
       commit('工艺文件已保存');
+    });
+
+    document.getElementById('pageContent')?.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-doc-action]');
+      if (!button) return;
+      const action = button.dataset.docAction;
+      const docId = button.dataset.docId;
+      const doc = state.documents.find((item) => item.id === docId);
+      if (!doc) {
+        showToast('文件不存在');
+        return;
+      }
+
+      if (action === 'activate') {
+        if (doc.status === '生效中') {
+          showToast('该版本已是生效版本');
+          return;
+        }
+        state.documents.forEach((item) => {
+          if (item.orderId === doc.orderId && item.name === doc.name && item.status === '生效中') {
+            item.status = '已归档';
+          }
+        });
+        doc.status = '生效中';
+        addTimeline(doc.name + ' ' + doc.version + ' 已生效，旧版本自动归档');
+        commit('版本已生效');
+      }
+
+      if (action === 'archive') {
+        if (doc.status === '已归档') {
+          showToast('该版本已归档');
+          return;
+        }
+        doc.status = '已归档';
+        addTimeline(doc.name + ' ' + doc.version + ' 已归档');
+        commit('版本已归档');
+      }
     });
   }
 
