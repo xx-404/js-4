@@ -224,6 +224,9 @@
   let state = loadState();
   let toastTimer = null;
   const selectedIds = new Set();
+  let planFormData = null;
+  let planConflictMessage = null;
+  let planDeleteHandler = null;
 
   function saveState() {
     try {
@@ -302,9 +305,36 @@
     return item.qty <= item.safetyStock ? '预警' : '正常';
   }
 
+  function findPlanConflict(orderId, line, planDate, shift) {
+    const duplicate = state.plans.find(
+      (plan) => plan.orderId === orderId && plan.line === line && plan.planDate === planDate && plan.shift === shift
+    );
+    if (duplicate) {
+      return '同一工单已在 ' + e(line) + ' ' + e(planDate) + ' ' + e(shift) + ' 排产（计划号 ' + e(duplicate.id) + '），请勿重复排产';
+    }
+    const lineConflict = state.plans.find(
+      (plan) => plan.orderId !== orderId && plan.line === line && plan.planDate === planDate && plan.shift === shift
+    );
+    if (lineConflict) {
+      const conflictOrder = getOrderById(lineConflict.orderId);
+      return e(line) + ' 在 ' + e(planDate) + ' ' + e(shift) + ' 已排产工单 ' + e(conflictOrder ? conflictOrder.orderNo : lineConflict.orderId) + '（计划号 ' + e(lineConflict.id) + '），同一产线同一班次不能同时安排不同工单';
+    }
+    return null;
+  }
+
+  function getPlanFormValues() {
+    if (planFormData) return planFormData;
+    return {
+      orderId: state.orders[0]?.id || '',
+      line: 'SMT-01',
+      planDate: '2026-06-14',
+      shift: '白班'
+    };
+  }
+
   function getBadgeClass(status) {
     if (['生产中', '运行中', '处理中', '执行中', '运输中', '在岗'].includes(status)) return 'running';
-    if (['已完成', '合格', '正常', '已下发', '已绑定', '已签收', '生效中'].includes(status)) return 'done';
+    if (['已完成', '合格', '正常', '已下发', '已绑定', '已签收', '生效中', '已排产'].includes(status)) return 'done';
     if (['待开工', '待机', '待排产', '待执行', '待响应', '待出库', '待检'].includes(status)) return 'pending';
     if (['维护中', '培训中', '换型中', '待复判', '让步接收', '待审批'].includes(status)) return 'warning';
     if (['故障', '不合格', '预警', '休假'].includes(status)) return 'danger';
@@ -841,34 +871,53 @@
   }
 
   function renderPlanning() {
-    const rows = state.plans.slice(0, 10).map((item) => {
-      const order = getOrderById(item.orderId);
-      return `
-        <tr>
-          <td>${e(item.id)}</td>
-          <td>${e(order ? order.orderNo : item.orderId)}</td>
-          <td>${e(item.line)}</td>
-          <td>${e(item.planDate)}</td>
-          <td>${e(item.shift)}</td>
-          <td>${badge(item.status)}</td>
-        </tr>
-      `;
-    }).join('');
+    const formValues = getPlanFormValues();
+    const conflictAlert = planConflictMessage
+      ? '<div style="padding:14px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:12px;margin-bottom:16px;font-size:13px;color:#991b1b;font-weight:600">' + planConflictMessage + '</div>'
+      : '';
+
+    const rows = state.plans.length
+      ? state.plans.map((item) => {
+          const order = getOrderById(item.orderId);
+          return '<tr>' +
+            '<td>' + e(item.id) + '</td>' +
+            '<td>' + e(order ? order.orderNo : item.orderId) + '<br><small>' + e(order ? order.productName : '') + '</small></td>' +
+            '<td>' + e(item.line) + '</td>' +
+            '<td>' + e(item.planDate) + '</td>' +
+            '<td>' + e(item.shift) + '</td>' +
+            '<td>' + badge(item.status) + '</td>' +
+            '<td><button class="small-btn" data-plan-delete="' + e(item.id) + '">删除</button></td>' +
+            '</tr>';
+        }).join('')
+      : '<tr><td colspan="7"><div class="empty">暂无排产计划</div></td></tr>';
+
+    const scheduledCount = state.plans.length;
+    const orderScheduledIds = new Set(state.plans.map((plan) => plan.orderId));
+    const unscheduledOrders = state.orders.filter((order) => !orderScheduledIds.has(order.id) && order.status !== '已完成');
+    const unscheduledInfo = unscheduledOrders.length
+      ? '<div style="margin-top:12px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;font-size:13px;color:#1e40af">待排产工单：' + unscheduledOrders.map((order) => e(order.orderNo)).join('、') + '</div>'
+      : '';
 
     return twoColumn(
-      sectionCard('排产计划表', '展示工单排产日期、班次与产线分配', `<div class="table-wrap"><table><thead><tr><th>计划号</th><th>工单</th><th>产线</th><th>日期</th><th>班次</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div>`),
+      sectionCard(
+        '排产计划表',
+        '展示工单排产日期、班次与产线分配，已排 ' + scheduledCount + ' 条',
+        '<div class="table-wrap"><table><thead><tr><th>计划号</th><th>工单</th><th>产线</th><th>日期</th><th>班次</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' + unscheduledInfo
+      ),
       sectionCard(
         '新增排产',
-        '选择工单并生成新的排产计划',
-        `
-          <form id="planForm" class="form-grid">
-            <div class="field"><label>工单</label><select name="orderId">${optionsFromOrders(state.orders[0]?.id)}</select></div>
-            <div class="field"><label>产线</label><select name="line">${optionsFromLines('SMT-01')}</select></div>
-            <div class="field"><label>排产日期</label><input name="planDate" type="date" value="2026-06-14"></div>
-            <div class="field"><label>班次</label><select name="shift"><option value="白班">白班</option><option value="夜班">夜班</option></select></div>
-            <div class="full button-row"><button class="primary-btn" type="submit">保存排产</button></div>
-          </form>
-        `
+        '选择工单并生成新的排产计划，自动校验冲突',
+        conflictAlert +
+        '<form id="planForm" class="form-grid">' +
+          '<div class="field"><label>工单</label><select name="orderId">' + optionsFromOrders(formValues.orderId) + '</select></div>' +
+          '<div class="field"><label>产线</label><select name="line">' + optionsFromLines(formValues.line) + '</select></div>' +
+          '<div class="field"><label>排产日期</label><input name="planDate" type="date" value="' + e(formValues.planDate) + '"></div>' +
+          '<div class="field"><label>班次</label><select name="shift">' +
+            '<option value="白班"' + (formValues.shift === '白班' ? ' selected' : '') + '>白班</option>' +
+            '<option value="夜班"' + (formValues.shift === '夜班' ? ' selected' : '') + '>夜班</option>' +
+          '</select></div>' +
+          '<div class="full button-row"><button class="primary-btn" type="submit">保存排产</button></div>' +
+        '</form>'
       )
     );
   }
@@ -1488,18 +1537,75 @@
     form?.addEventListener('submit', (event) => {
       event.preventDefault();
       const formData = new FormData(form);
-      const order = getOrderById(String(formData.get('orderId') || ''));
-      state.plans.unshift({
+      const orderId = String(formData.get('orderId') || '');
+      const line = String(formData.get('line') || 'SMT-01');
+      const planDate = String(formData.get('planDate') || '2026-06-14');
+      const shift = String(formData.get('shift') || '白班');
+      const order = getOrderById(orderId);
+
+      if (!order) {
+        showToast('请选择有效工单');
+        return;
+      }
+      if (!planDate) {
+        showToast('请选择排产日期');
+        return;
+      }
+
+      const conflict = findPlanConflict(orderId, line, planDate, shift);
+      if (conflict) {
+        planFormData = { orderId, line, planDate, shift };
+        planConflictMessage = conflict;
+        renderCurrentPage();
+        return;
+      }
+
+      const newPlan = {
         id: generateId('PL'),
-        orderId: formData.get('orderId'),
-        line: formData.get('line') || 'SMT-01',
-        planDate: formData.get('planDate') || '2026-06-14',
-        shift: formData.get('shift') || '白班',
+        orderId,
+        line,
+        planDate,
+        shift,
         status: '待排产'
-      });
-      addTimeline((order ? order.orderNo : '工单') + ' 新增排产计划');
+      };
+      state.plans.unshift(newPlan);
+
+      if (order) {
+        const planNote = '已排产至 ' + line + ' ' + planDate + ' ' + shift;
+        order.remark = order.remark ? order.remark + '；' + planNote : planNote;
+        if (order.status === '待开工') {
+          order.status = '已排产';
+        }
+      }
+
+      planFormData = null;
+      planConflictMessage = null;
+      addTimeline(order.orderNo + ' 新增排产：' + line + ' ' + planDate + ' ' + shift);
       commit('排产计划已保存');
     });
+
+    const pageContent = document.getElementById('pageContent');
+    if (pageContent) {
+      if (planDeleteHandler) {
+        pageContent.removeEventListener('click', planDeleteHandler);
+      }
+      planDeleteHandler = (event) => {
+        const deleteBtn = event.target.closest('[data-plan-delete]');
+        if (!deleteBtn) return;
+        const planId = deleteBtn.dataset.planDelete;
+        const planIndex = state.plans.findIndex((plan) => plan.id === planId);
+        if (planIndex < 0) {
+          showToast('排产计划不存在');
+          return;
+        }
+        const plan = state.plans[planIndex];
+        const order = getOrderById(plan.orderId);
+        state.plans = state.plans.filter((planItem) => planItem.id !== planId);
+        addTimeline((order ? order.orderNo : '工单') + ' 排产计划 ' + plan.id + ' 已删除');
+        commit('排产计划已删除');
+      };
+      pageContent.addEventListener('click', planDeleteHandler);
+    }
   }
 
   function bindWorkforce() {
